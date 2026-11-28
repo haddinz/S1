@@ -159,3 +159,9 @@ Sudah tidak lagi digunakan, semua sudah pindah menggunakan hangfire.
 
 
 postgresql://postgres:[YOUR-PASSWORD]@db.kfzgfgsvfycazoexxvwh.supabase.co:5432/postgre
+
+
+1. Artinya dengan memberikan url yang berpotensi terkena serangan dos dengan limiter, akan membuat proses write ke db akan teratasi. Processnya bener bener hanya sampai handler tidak asampai menulis perubahan ke db.
+4. Chace tidak perlu diimplementasi ke suatu yang mamne gsudah cepat, jarang diakses dan data sering berubah. Karna memberikan chace kepada queyr yang sudah terbukti cepat ditambah index yang tepat hanya akan emnabha beban redudant yang nyata. Invalidasi, stanlese, dan kompleksitas.Jika query selalau diakses terus, hasil yang ajrang berubah dan data terus bootlenack meskipun sudah di berikan index.
+5. Security invariant ialah sebuah aturan keamanan pada aplikasi yang tidak boleh dilanggar. Contoh passordreset.IsUsed kalau hilang password reset bisa dipakai beberapa kali. Jangan menaruh diredis untuk security invarian yang aturan aplikasi yang tidak boleh dilanggar karna redis bisa hilang, saat restrat, invoation bhakan max memory penuh. 
+6. TTl atau time to live yang menentukan seberapa lama key boleh hidup diredis. Dan master data boleh mennggunakan ttl yang lama karna aksesnya bisa lama sementara data trasaction jangan diredis karna data cepat berubah dan data harus akura. Jika di letakan diredis harus menggunakan ttl yang pednek.

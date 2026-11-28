@@ -34,6 +34,7 @@ public class TokenGenerator : ITokenGenerator
             new(JwtRegisteredClaimNames.Email, user.Email),
             new(JwtRegisteredClaimNames.UniqueName, user.UserName),
             new(JwtRegisteredClaimNames.Jti, Guid.NewGuid().ToString()),
+            new("stamp", user.SecurityStamp.ToString()),
         };
 
         foreach (Role role in user.Roles)

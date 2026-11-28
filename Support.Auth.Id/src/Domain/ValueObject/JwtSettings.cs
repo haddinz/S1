@@ -9,5 +9,6 @@ public sealed class JwtSettings
     public string Audience { get; init; } = string.Empty;
     public string SecurityKey { get; init; } = string.Empty;
     public int AccessTokenExpirationMinutes { get; init; }
+    public int ClockSkewSeconds { get; init; }
     public int RefreshTokenExpirationDays { get; init; }
 }

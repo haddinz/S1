@@ -1,17 +1,22 @@
 using System.IdentityModel.Tokens.Jwt;
+using System.Net;
 using System.Security.Claims;
 using System.Text;
 using Hangfire;
 using Hangfire.Dashboard.BasicAuthorization;
 using Hangfire.PostgreSql;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.Diagnostics.HealthChecks;
+using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Tokens;
 using Support.Auth.Id;
 using Support.Auth.Id.Domain.ValueObject;
 using Support.Auth.Id.Middleware;
 using Support.Auth.Id.Models.Enum;
+using Support.Auth.Id.Services.HealthChecks;
 using Support.Auth.Id.Repository;
 using Support.Auth.Id.Repository.Data;
 using Support.Notification.Id;
@@ -53,6 +58,47 @@ builder
     .ValidateDataAnnotations()
     .ValidateOnStart();
 
+builder
+    .Services.AddOptions<RedisSettings>()
+    .Bind(builder.Configuration.GetSection(RedisSettings.SectionName))
+    .Validate(
+        settings => !string.IsNullOrWhiteSpace(settings.ConnectionString),
+        "Redis ConnectionString must be configured."
+    )
+    .Validate(
+        settings => settings.ConnectTimeoutMs > 0,
+        "Redis ConnectTimeoutMs must be greater than zero."
+    )
+    .Validate(
+        settings => settings.SyncTimeoutMs > 0,
+        "Redis SyncTimeoutMs must be greater than zero."
+    )
+    .ValidateOnStart();
+
+ProxySettings proxySettings =
+    builder.Configuration.GetSection(ProxySettings.SectionName).Get<ProxySettings>()
+    ?? new ProxySettings();
+
+builder.Services.Configure<ForwardedHeadersOptions>(opt =>
+{
+    opt.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
+    opt.ForwardLimit = proxySettings.ForwardLimit;
+
+    foreach(string proxy in proxySettings.KnownProxies)
+    {
+        opt.KnownProxies.Add(IPAddress.Parse(proxy));
+    }
+
+    foreach(string network in proxySettings.KnownNetworks)
+    {
+        string[] parts = network.Split('/');
+        opt.KnownIPNetworks.Add
+        (
+            new System.Net.IPNetwork(IPAddress.Parse(parts[0]), int.Parse(parts[1]))
+        );
+    }
+});
+
 // Add disable ModelState Behaviour
 // builder.Services.Configure<ApiBehaviorOptions>(opt => opt.SuppressModelStateInvalidFilter = true);
 
@@ -80,7 +126,7 @@ builder
             RoleClaimType = ClaimTypes.Role,
             NameClaimType = JwtRegisteredClaimNames.Email,
 
-            ClockSkew = TimeSpan.Zero,
+            ClockSkew = TimeSpan.FromSeconds(jwtSettings.ClockSkewSeconds),
         };
     });
 
@@ -96,6 +142,10 @@ builder
 builder.Services.AddAuthModule(builder.Configuration);
 builder.Services.AddNotificationModule(builder.Configuration);
 
+// Infrastructure health: only Redis is registered here; no database probe.
+builder.Services.AddHealthChecks()
+    .AddCheck<RedisHealthCheck>("redis", tags: new[] { "infra", "redis" });
+
 // Add Hangfire and Background Worker
 // builder.Services.AddHostedService<OutboxWorkerService>();
 var workerCount = builder.Configuration.GetValue<int?>("Hangfire:WorkerCount") ?? (builder.Environment.IsProduction() ? 5 : 1);
@@ -109,6 +159,8 @@ builder.Services.AddHangfireServer(options =>
 builder.Services.AddControllers();
 
 var app = builder.Build();
+
+app.UseForwardedHeaders();
 
 app.UseMiddleware<ExceptionMiddleware>();
 
@@ -150,6 +202,34 @@ app.UseHangfireDashboard("/auth/hangfire", new DashboardOptions
 
 app.MapControllers();
 
+app.MapHealthChecks("/health", new HealthCheckOptions
+{
+    ResponseWriter = WriteHealthResponse,
+}).AllowAnonymous();
+
 await SeedData.SeedDatabase(app.Services);
 
 app.Run();
+
+static async Task WriteHealthResponse(HttpContext context, HealthReport report)
+{
+    context.Response.ContentType = "application/json";
+    context.Response.StatusCode =
+        report.Status == HealthStatus.Healthy
+            ? StatusCodes.Status200OK
+            : StatusCodes.Status503ServiceUnavailable;
+
+    await context.Response.WriteAsJsonAsync(new
+    {
+        status = report.Status.ToString(),
+        checks = report.Entries.Select(entry => new
+        {
+            name = entry.Key,
+            status = entry.Value.Status.ToString(),
+            description = entry.Value.Description,
+            latencyMs = entry.Value.Data.TryGetValue("latencyMs", out object? latency)
+                ? latency
+                : null,
+        }).ToArray(),
+    });
+}

@@ -1,4 +1,8 @@
+using Microsoft.Extensions.Options;
+using StackExchange.Redis;
+using Support.Auth.Id.Domain.ValueObject;
 using Support.Auth.Id.Repositories.Interfaces;
+using Support.Auth.Id.Services;
 using Support.Auth.Id.Repositories;
 using Support.Auth.Id.Services.Interfaces;
 using Support.Auth.Id.Models.DTOs.Response;
@@ -23,6 +27,22 @@ public static class DependencyInjection
         // Add Authentication and Authorization User and Password (costum)
         services.AddScoped<IAppHasher, AppHasher>();
         services.AddScoped<ITokenGenerator, TokenGenerator>();
+
+        // Redis infrastructure: single, thread-safe connection reused for the process lifetime.
+        services.AddSingleton<IConnectionMultiplexer>(sp =>
+        {
+            RedisSettings settings = sp.GetRequiredService<IOptions<RedisSettings>>().Value;
+
+            ConfigurationOptions options = ConfigurationOptions.Parse(settings.ConnectionString);
+            options.AbortOnConnectFail = settings.AbortConnect;
+            options.ConnectTimeout = settings.ConnectTimeoutMs;
+            options.SyncTimeout = settings.SyncTimeoutMs;
+            options.ConnectRetry = settings.ConnectRetry;
+
+            return ConnectionMultiplexer.Connect(options);
+        });
+        services.AddSingleton<IRedisKeyProvider, RedisKeyProvider>();
+        services.AddSingleton<IRedisConnectionService, RedisConnectionService>();
 
         // Add Repository
         services.AddScoped<IAuthRepositories, AuthRepositories>();
